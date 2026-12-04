@@ -1,3 +1,13 @@
+## 3.3.0 - Support for non-text editors
+
+- Added file size info for images, PDFs, Jupyter notebooks and other non-text editors (VS Code 1.67+). Thanks to @0xtch!
+- Removed log message on activation.
+
+## 3.2.2 - Deactivation fix
+
+- Fixed a crash when deactivating the extension.
+- Extension now runs on the workspace side in remote setups.
+
 ## 3.2.1 - Keep vscode minimum version to 1.54.0
 
 - Keep supporting VSCode 1.54.0+
