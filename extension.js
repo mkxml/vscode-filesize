@@ -9,6 +9,16 @@ var cachedLocation = 'left';
 
 var statusBarItem, oc, info, config, isShowingDetailedInfo;
 
+var lastUri;
+
+// Tabs API is stable since VS Code 1.67, older versions throw or return undefined
+var hasTabsApi;
+try {
+  hasTabsApi = Boolean(window.tabGroups);
+} catch (e) {
+  hasTabsApi = false;
+}
+
 function updateConfig() {
   var configuration = workspace.getConfiguration('filesize');
   config = {
@@ -66,17 +76,60 @@ function updateStatusBarItem() {
     statusBarItem.command = 'extension.toggleFilesizeInfo';
     statusBarItem.tooltip = 'Current file size - Click to toggle more info';
   }
+  var currentUri = getActiveUri();
+  lastUri = currentUri;
   try {
-    var currentEditor = window.activeTextEditor.document;
-    if (currentEditor && currentEditor.uri.scheme === 'file') {
+    if (currentUri && currentUri.scheme === 'file') {
       hideDetailedInfo();
-      showStatusBarItem(fzCalculator.loadFileInfoSync(currentEditor.fileName));
+      showStatusBarItem(fzCalculator.loadFileInfoSync(currentUri.fsPath));
     } else {
-      if (currentEditor.uri.scheme !== 'output') hideStatusBarItem();
+      if (!currentUri || currentUri.scheme !== 'output') hideStatusBarItem();
     }
   } catch (e) {
     hideStatusBarItem();
   }
+}
+
+// Get the URI of the active editor
+function getActiveUri() {
+  var editor = window.activeTextEditor;
+  var editorUri = editor ? editor.document.uri : undefined;
+  // Keep the output panel so the detailed info stays open, and prefer text files
+  // over the active tab, which VS Code before 1.135 can report stale
+  if (editorUri && (editorUri.scheme === 'output' || editorUri.scheme === 'file')) return editorUri;
+  if (hasTabsApi) {
+    var activeTab = window.tabGroups.activeTabGroup.activeTab;
+    var input = activeTab && activeTab.input;
+    if (input && input.uri) return input.uri;
+  }
+  return editorUri;
+}
+
+// Only update when the file in focus changed
+function updateIfActiveUriChanged() {
+  if (String(getActiveUri()) !== String(lastUri)) updateStatusBarItem();
+}
+
+// Custom editors have no save event, a clean active tab is the closest signal
+function onTabsChanged(event) {
+  var activeCustomEditorClean = event.changed.some(function (tab) {
+    return tab.isActive && tab.group.isActive && !tab.isDirty && tab.input instanceof vscode.TabInputCustom;
+  });
+  if (activeCustomEditorClean) {
+    updateStatusBarItem();
+  } else {
+    updateIfActiveUriChanged();
+  }
+}
+
+function onNotebookSaved(notebook) {
+  if (String(notebook.uri) === String(lastUri)) updateStatusBarItem();
+}
+
+// Refresh non-text editors and notebooks when the window regains focus
+function onWindowStateChanged(state) {
+  var editor = window.activeTextEditor;
+  if (state.focused && (!editor || editor.document.uri.scheme !== 'file')) updateStatusBarItem();
 }
 
 // Show detailed filesize info in the OC
@@ -139,6 +192,13 @@ function activate(context) {
   context.subscriptions.push(onChangeConfig);
   context.subscriptions.push(onActiveEditorChanged);
   context.subscriptions.push(command);
+
+  if (hasTabsApi) {
+    context.subscriptions.push(window.tabGroups.onDidChangeTabs(onTabsChanged));
+    context.subscriptions.push(window.tabGroups.onDidChangeTabGroups(updateIfActiveUriChanged));
+    context.subscriptions.push(window.onDidChangeWindowState(onWindowStateChanged));
+    context.subscriptions.push(workspace.onDidSaveNotebookDocument(onNotebookSaved));
+  }
 
   // Set default config
   updateConfig();
